@@ -1,0 +1,13 @@
+[env]
+# whisper-rs generates its C bindings with bindgen, which needs libclang (LLVM).
+# The bundled pre-generated bindings only match 64-bit Linux/macOS struct layouts, so they fail on Windows.
+# If LLVM is installed somewhere else, set LIBCLANG_PATH in your environment instead.
+LIBCLANG_PATH = { value = "C:\\Program Files\\LLVM\\bin", force = false }
+
+# On Windows the `cmake` crate replaces CMake's Release flags and drops the optimisation flag,
+# so whisper.cpp was compiled unoptimised (about 10x slower). whisper-rs-sys passes any CMAKE_*
+# variable through, and the cmake crate keeps a value that is already set. These flags are valid
+# for MSVC, GCC and Clang alike (-MD selects the DLL C runtime on MSVC; GCC/Clang treat it as a
+# harmless dependency-file option).
+CMAKE_C_FLAGS_RELEASE = { value = "-MD -O2 -DNDEBUG", force = false }
+CMAKE_CXX_FLAGS_RELEASE = { value = "-MD -O2 -DNDEBUG", force = false }
