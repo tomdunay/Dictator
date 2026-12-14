@@ -6,10 +6,10 @@ Runs on **Windows, macOS and Linux** (Tauri 2 + Rust + React). See [PLAN.md](PLA
 
 ## Download (Windows)
 
-Download [installer/Dictator_0.1.0_x64-setup.exe](installer/Dictator_0.1.0_x64-setup.exe) (4 MB) and run it. Windows 10 and 11, 64-bit.
+Download [installer/Dictator_0.1.1_x64-setup.exe](installer/Dictator_0.1.1_x64-setup.exe) (4 MB) and run it. Windows 10 and 11, 64-bit.
 
 - The installer isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC": click **More info → Run anyway**.
-- SHA-256: `e6c2567e2b6f4fe966c875457b2c3a163d45caf704024ae2e988048f48774b85`
+- SHA-256: `a69becfab7ca1ddfeb14d5685988fea87417b3af8809c8703d625c65f7deb0cc`
 - After installing, open **Dictation → Settings** and download Whisper Base (English) plus Whisper Small (English, compact): Base shows your words instantly and Small corrects them about a second later.
 
 ## Run it
@@ -21,7 +21,8 @@ cd apps/desktop
 npm install
 npm run tauri dev        # desktop app with local dictation
 npm run dev              # browser-only preview at http://localhost:1420 (no local models)
-npm run tauri build      # installers for the current OS
+npm run release          # bump the version (0.1.1 -> 0.1.2) and build installers
+npm run release:minor    # 0.1.x -> 0.2.0, then build   (release:major for 1.0.0)
 npm test                 # dictation rules tests
 ```
 

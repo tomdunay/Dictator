@@ -1007,7 +1007,7 @@ function AboutDialog() {
   return (
     <Modal title="About Dictator" onClose={close} footer={<button className="btn primary" onClick={close}>Close</button>}>
       <div style={{ fontSize: 15 }}>
-        <b>Dictator</b> 0.1.0. A dark-mode word processor with private, on-device AI dictation.
+        <b>Dictator</b> {__APP_VERSION__}. A dark-mode word processor with private, on-device AI dictation.
       </div>
       <div className="small muted">
         Built with Tauri, React and ProseMirror (TipTap). Speech recognition: whisper.cpp (MIT). Understanding: llama.cpp (MIT) with Qwen models (Apache-2.0). DOCX output: docx (MIT). See THIRD_PARTY_NOTICES.md for all licenses.
