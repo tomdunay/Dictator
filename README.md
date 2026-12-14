@@ -6,10 +6,10 @@ Runs on **Windows, macOS and Linux** (Tauri 2 + Rust + React). See [PLAN.md](PLA
 
 ## Download (Windows)
 
-Download [installer/Dictator_0.1.1_x64-setup.exe](installer/Dictator_0.1.1_x64-setup.exe) (4 MB) and run it. Windows 10 and 11, 64-bit.
+Download [installer/Dictator_0.1.2_x64-setup.exe](installer/Dictator_0.1.2_x64-setup.exe) (4 MB) and run it. Windows 10 and 11, 64-bit.
 
 - The installer isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC": click **More info → Run anyway**.
-- SHA-256: `a69becfab7ca1ddfeb14d5685988fea87417b3af8809c8703d625c65f7deb0cc`
+- SHA-256: `25ef643b52124ae84f9386619bb15ad8b0cea7c538bfedededd99d256bdb1e81`
 - After installing, open **Dictation → Settings** and download Whisper Base (English) plus Whisper Small (English, compact): Base shows your words instantly and Small corrects them about a second later.
 
 ## Run it

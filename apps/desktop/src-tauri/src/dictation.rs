@@ -181,6 +181,92 @@ pub async fn dictation_stop() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(dictation_stop_inner).await.map_err(|e| e.to_string())
 }
 
+/// Opens one input stream of sample type `T`, mixing all channels down to mono f32.
+fn build_input<T>(device: &cpal::Device, config: &cpal::StreamConfig, tx: &mpsc::Sender<Vec<f32>>, err_tx: &mpsc::Sender<String>) -> Result<cpal::Stream, String>
+where
+    T: cpal::SizedSample + Send + 'static,
+    f32: cpal::FromSample<T>,
+{
+    let channels = (config.channels as usize).max(1);
+    let tx = tx.clone();
+    let err_tx = err_tx.clone();
+    device
+        .build_input_stream::<T, _, _>(
+            config.clone(),
+            move |data: &[T], _| {
+                let mono: Vec<f32> = data
+                    .chunks(channels)
+                    .map(|f| f.iter().map(|&s| <f32 as cpal::FromSample<T>>::from_sample_(s)).sum::<f32>() / channels as f32)
+                    .collect();
+                let _ = tx.send(mono);
+            },
+            move |e: cpal::Error| {
+                let _ = err_tx.send(format!("Microphone error: {e}"));
+            },
+            None,
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// Builds a stream for any sample format the audio system can deliver.
+fn build_any(device: &cpal::Device, cfg: &cpal::SupportedStreamConfig, tx: &mpsc::Sender<Vec<f32>>, err_tx: &mpsc::Sender<String>) -> Result<cpal::Stream, String> {
+    use cpal::SampleFormat as F;
+    let config = cfg.config();
+    match cfg.sample_format() {
+        F::F32 => build_input::<f32>(device, &config, tx, err_tx),
+        F::F64 => build_input::<f64>(device, &config, tx, err_tx),
+        F::I8 => build_input::<i8>(device, &config, tx, err_tx),
+        F::I16 => build_input::<i16>(device, &config, tx, err_tx),
+        // 24-bit is what many laptop microphone arrays (Cirrus Logic, Realtek, Intel) deliver.
+        F::I24 => build_input::<cpal::I24>(device, &config, tx, err_tx),
+        F::I32 => build_input::<i32>(device, &config, tx, err_tx),
+        F::I64 => build_input::<i64>(device, &config, tx, err_tx),
+        F::U8 => build_input::<u8>(device, &config, tx, err_tx),
+        F::U16 => build_input::<u16>(device, &config, tx, err_tx),
+        F::U24 => build_input::<cpal::U24>(device, &config, tx, err_tx),
+        F::U32 => build_input::<u32>(device, &config, tx, err_tx),
+        F::U64 => build_input::<u64>(device, &config, tx, err_tx),
+        other => Err(format!("unsupported sample format {other}")),
+    }
+}
+
+/// Every way this microphone can be opened, best first: its own default, then each format it
+/// supports (preferring 16 kHz or 48 kHz, few channels, float or 16-bit samples).
+fn candidate_configs(device: &cpal::Device) -> Vec<cpal::SupportedStreamConfig> {
+    use cpal::SampleFormat as F;
+    let mut out: Vec<cpal::SupportedStreamConfig> = Vec::new();
+    if let Ok(c) = device.default_input_config() {
+        out.push(c);
+    }
+    let mut extra: Vec<cpal::SupportedStreamConfig> = Vec::new();
+    if let Ok(ranges) = device.supported_input_configs() {
+        for r in ranges {
+            let (lo, hi) = (r.min_sample_rate(), r.max_sample_rate());
+            for want in [16_000u32, 48_000, 44_100] {
+                if lo <= want && want <= hi {
+                    extra.push(r.clone().with_sample_rate(want));
+                }
+            }
+            extra.push(r.with_max_sample_rate());
+        }
+    }
+    let rank = |f: F| match f {
+        F::F32 => 0,
+        F::I16 => 1,
+        F::I24 => 2,
+        F::I32 => 3,
+        _ => 4,
+    };
+    extra.sort_by_key(|c| (rank(c.sample_format()), c.channels(), c.sample_rate() != 48_000 && c.sample_rate() != 16_000));
+    for c in extra {
+        let dup = out.iter().any(|o| o.channels() == c.channels() && o.sample_rate() == c.sample_rate() && o.sample_format() == c.sample_format());
+        if !dup {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn open_stream(device_name: Option<String>, tx: mpsc::Sender<Vec<f32>>, err_tx: mpsc::Sender<String>) -> Result<(cpal::Stream, u32, String), String> {
     let host = cpal::default_host();
     let device = match device_name.as_deref() {
@@ -193,46 +279,35 @@ fn open_stream(device_name: Option<String>, tx: mpsc::Sender<Vec<f32>>, err_tx: 
     }
     .ok_or("No microphone was found. Connect one and try again.")?;
     let name = device.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "Microphone".into());
-    let cfg = device.default_input_config().map_err(|e| format!("Microphone unavailable: {e}"))?;
-    let channels = cfg.channels() as usize;
-    let rate = cfg.sample_rate();
-    let config: cpal::StreamConfig = cfg.config();
-    let on_err = move |e: cpal::Error| {
-        let _ = err_tx.send(format!("Microphone error: {e}"));
-    };
-    macro_rules! build {
-        ($t:ty, $conv:expr) => {{
-            let tx = tx.clone();
-            device.build_input_stream::<$t, _, _>(
-                config.clone(),
-                move |data: &[$t], _| {
-                    let mono: Vec<f32> = data.chunks(channels).map(|f| f.iter().map(|&s| $conv(s)).sum::<f32>() / channels as f32).collect();
-                    let _ = tx.send(mono);
-                },
-                on_err,
-                None,
-            )
-        }};
-    }
-    let stream = match cfg.sample_format() {
-        cpal::SampleFormat::F32 => build!(f32, |s: f32| s),
-        cpal::SampleFormat::I16 => build!(i16, |s: i16| s as f32 / 32768.0),
-        cpal::SampleFormat::U16 => build!(u16, |s: u16| (s as f32 - 32768.0) / 32768.0),
-        cpal::SampleFormat::I32 => build!(i32, |s: i32| s as f32 / 2_147_483_648.0),
-        other => return Err(format!("Unsupported microphone sample format {other:?}")),
-    }
-    .map_err(|e| {
-        let msg = e.to_string();
-        if msg.to_lowercase().contains("denied") || msg.to_lowercase().contains("permission") {
-            "Microphone access was denied. Allow Dictator to use the microphone in your system's privacy settings.".to_string()
-        } else {
-            format!("Could not open the microphone: {msg}")
-        }
-    })?;
-    stream.play().map_err(|e| format!("Could not start the microphone: {e}"))?;
-    Ok((stream, rate, name))
-}
 
+    let candidates = candidate_configs(&device);
+    if candidates.is_empty() {
+        return Err(format!(
+            "{name} did not report any recording formats. In Windows Sound settings, check that it is enabled, or pick another microphone in Dictation → Settings."
+        ));
+    }
+    // Some microphones refuse their own default setting; try every format they list.
+    let mut errors: Vec<String> = Vec::new();
+    for cfg in &candidates {
+        let attempt = build_any(&device, cfg, &tx, &err_tx).and_then(|stream| stream.play().map(|_| stream).map_err(|e| e.to_string()));
+        match attempt {
+            Ok(stream) => return Ok((stream, cfg.sample_rate(), name)),
+            Err(e) => errors.push(format!("{} Hz, {} ch, {}: {e}", cfg.sample_rate(), cfg.channels(), cfg.sample_format())),
+        }
+    }
+    // Windows reports these as signed numbers: E_ACCESSDENIED, AUDCLNT_E_DEVICE_IN_USE,
+    // AUDCLNT_E_DEVICE_INVALIDATED.
+    let all = errors.join("; ").to_lowercase();
+    Err(if all.contains("denied") || all.contains("permission") || all.contains("-2147024891") {
+        "Microphone access was denied. In Windows Settings → Privacy & security → Microphone, turn on \"Microphone access\" and \"Let desktop apps access your microphone\".".to_string()
+    } else if all.contains("in use") || all.contains("busy") || all.contains("exclusive") || all.contains("-2004287478") {
+        format!("{name} is being used by another app in exclusive mode. Close that app (or turn off \"Allow applications to take exclusive control\" in the microphone's Sound settings) and try again.")
+    } else if all.contains("-2004287484") || all.contains("not available") || all.contains("no longer") {
+        format!("{name} was disconnected or disabled. Check it in Windows Sound settings, or pick another microphone in Dictation → Settings.")
+    } else {
+        format!("Could not open {name}. Tried {} settings: {}", errors.len(), errors.join("; "))
+    })
+}
 
 fn run_session(app: AppHandle, engines: Engines, device: Option<String>, language: String, stop: Arc<AtomicBool>, ready: mpsc::Sender<Result<(), String>>) {
     let (tx, rx) = mpsc::channel::<Vec<f32>>();
@@ -266,4 +341,44 @@ fn run_session(app: AppHandle, engines: Engines, device: Option<String>, languag
         }
     });
     drop(stream);
+}
+
+#[cfg(test)]
+mod mic_tests {
+    use super::*;
+    use cpal::traits::HostTrait;
+
+    /// Needs a real microphone: cargo test --release --lib mic_tests -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn opens_every_format_the_microphone_offers() {
+        let host = cpal::default_host();
+        let device = host.default_input_device().expect("no microphone");
+        let name = device.description().map(|d| d.name().to_string()).unwrap_or_default();
+        let configs = candidate_configs(&device);
+        println!("{name}: {} candidate settings", configs.len());
+        assert!(!configs.is_empty());
+        for cfg in configs {
+            let (tx, rx) = mpsc::channel();
+            let (etx, _erx) = mpsc::channel();
+            let label = format!("{} Hz, {} ch, {}", cfg.sample_rate(), cfg.channels(), cfg.sample_format());
+            match build_any(&device, &cfg, &tx, &etx).and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string())) {
+                Ok(stream) => {
+                    std::thread::sleep(Duration::from_millis(400));
+                    drop(stream);
+                    let samples: usize = rx.try_iter().map(|c: Vec<f32>| c.len()).sum();
+                    println!("  OK   {label}: {samples} samples in 0.4 s");
+                }
+                Err(e) => println!("  FAIL {label}: {e}"),
+            }
+        }
+        let (tx, rx) = mpsc::channel();
+        let (etx, _erx) = mpsc::channel();
+        let (stream, rate, _) = open_stream(None, tx, etx).expect("open_stream");
+        std::thread::sleep(Duration::from_millis(400));
+        drop(stream);
+        let got: usize = rx.try_iter().map(|c: Vec<f32>| c.len()).sum();
+        println!("open_stream picked {rate} Hz and delivered {got} samples");
+        assert!(got > rate as usize / 10);
+    }
 }
