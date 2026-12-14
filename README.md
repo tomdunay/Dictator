@@ -4,6 +4,14 @@ A dark-mode desktop word processor with Word-class formatting and **private, on-
 
 Runs on **Windows, macOS and Linux** (Tauri 2 + Rust + React). See [PLAN.md](PLAN.md) for the full design.
 
+## Download (Windows)
+
+Download [installer/Dictator_0.1.0_x64-setup.exe](installer/Dictator_0.1.0_x64-setup.exe) (4 MB) and run it. Windows 10 and 11, 64-bit.
+
+- The installer isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC": click **More info → Run anyway**.
+- SHA-256: `e6c2567e2b6f4fe966c875457b2c3a163d45caf704024ae2e988048f48774b85`
+- After installing, open **Dictation → Settings** and download Whisper Base (English) plus Whisper Small (English, compact): Base shows your words instantly and Small corrects them about a second later.
+
 ## Run it
 
 Prerequisites: Node 20+, Rust (stable), CMake, LLVM/Clang (for bindgen), and a C++ compiler (Visual Studio Build Tools on Windows, Xcode Command Line Tools on macOS, `build-essential` on Linux). Linux also needs `libwebkit2gtk-4.1-dev libasound2-dev libssl-dev`.
@@ -19,11 +27,11 @@ npm test                 # dictation rules tests
 
 ## Dictation models
 
-Nothing is bundled into the installer, so it stays small (~15 MB). The first time you dictate, open **Dictation → Settings** and download:
+Nothing is bundled into the installer, so it stays small (~4 MB). The first time you dictate, open **Dictation → Settings** and download:
 
 | Purpose | Model | Size |
 |---|---|---|
-| Speech → text | Whisper Base (English) / Small / Large v3 Turbo | 148 MB – 574 MB |
+| Speech → text | Whisper Base (English) / Small (English, compact) / Small / Large v3 Turbo | 148 MB – 574 MB |
 | Understanding | Qwen3 1.7B or Qwen3 4B (runs in llama.cpp) | 1.8 – 2.5 GB |
 
 Every file is pinned to a SHA-256 hash and verified after download. Audio never leaves your computer.
