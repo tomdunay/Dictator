@@ -61,14 +61,22 @@ fn downloaded_asr(app: &AppHandle) -> Vec<&'static crate::models::ModelDef> {
 
 /// The model chosen in Settings if it is downloaded, otherwise the largest downloaded one.
 fn resolve_model(app: &AppHandle, requested: &str) -> Result<&'static crate::models::ModelDef, String> {
-    let have = downloaded_asr(app);
+    let mut have = downloaded_asr(app);
+    if have.is_empty() && crate::models::adopt_found_models(app) > 0 {
+        have = downloaded_asr(app);
+    }
     if let Some(m) = have.iter().find(|m| m.id == requested) {
         return Ok(m);
     }
     have.iter()
         .max_by_key(|m| (m.rank, m.size))
         .copied()
-        .ok_or_else(|| "No speech model is downloaded yet. Open Dictation → Settings and download one (Whisper Base is the quickest).".into())
+        .ok_or_else(|| {
+            format!(
+                "No speech model is ready yet. Open Dictation → Settings and download one (Whisper Base is the quickest).{}",
+                crate::models::describe_models_folder(app)
+            )
+        })
 }
 
 /// The quickest downloaded model that handles the language, if it is quicker than the main one.

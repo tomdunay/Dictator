@@ -28,7 +28,13 @@ pub struct ModelDef {
     pub sha256: &'static str,
     pub size: u64,
     pub description: &'static str,
+    /// Other published files of the same model (other precisions) that work just as well,
+    /// e.g. when the user downloaded one themselves from Hugging Face.
+    pub alts: &'static [Alt],
 }
+
+/// Another file of the same model: (file name, SHA-256, size).
+pub type Alt = (&'static str, &'static str, u64);
 
 pub const MODELS: &[ModelDef] = &[
     ModelDef {
@@ -41,6 +47,10 @@ pub const MODELS: &[ModelDef] = &[
         sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
         size: 147_964_211,
         description: "Fast on any computer. English only.",
+        alts: &[
+            ("ggml-base.en-q8_0.bin", "a4d4a0768075e13cfd7e19df3ae2dbc4a68d37d36a7dad45e8410c9a34f8c87e", 81_781_811),
+            ("ggml-base.en-q5_1.bin", "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f", 59_721_011),
+        ],
     },
     ModelDef {
         id: "whisper-small.en-q5",
@@ -52,6 +62,10 @@ pub const MODELS: &[ModelDef] = &[
         sha256: "bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30",
         size: 190_098_681,
         description: "Accurate and quick to correct on laptops. English only.",
+        alts: &[
+            ("ggml-small.en.bin", "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d", 487_614_201),
+            ("ggml-small.en-q8_0.bin", "67a179f608ea6114bd3fdb9060e762b588a3fb3bd00c4387971be4d177958067", 264_477_561),
+        ],
     },
     ModelDef {
         id: "whisper-small",
@@ -63,6 +77,10 @@ pub const MODELS: &[ModelDef] = &[
         sha256: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
         size: 487_601_967,
         description: "More accurate; 99 languages.",
+        alts: &[
+            ("ggml-small-q8_0.bin", "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f", 264_464_607),
+            ("ggml-small-q5_1.bin", "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190_085_487),
+        ],
     },
     ModelDef {
         id: "whisper-large-v3-turbo",
@@ -74,6 +92,10 @@ pub const MODELS: &[ModelDef] = &[
         sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
         size: 574_041_195,
         description: "Best accuracy, but corrections lag without a graphics card (GPU).",
+        alts: &[
+            ("ggml-large-v3-turbo.bin", "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69", 1_624_555_275),
+            ("ggml-large-v3-turbo-q8_0.bin", "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1", 874_188_075),
+        ],
     },
     ModelDef {
         id: "qwen3-1.7b",
@@ -85,6 +107,7 @@ pub const MODELS: &[ModelDef] = &[
         sha256: "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
         size: 1_834_426_016,
         description: "Understands corrections and commands. Good on 8 GB RAM.",
+        alts: &[],
     },
     ModelDef {
         id: "qwen3-4b",
@@ -96,6 +119,7 @@ pub const MODELS: &[ModelDef] = &[
         sha256: "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
         size: 2_497_280_256,
         description: "Smartest local option. Wants 16 GB RAM.",
+        alts: &[],
     },
 ];
 
@@ -167,9 +191,126 @@ pub fn runtime_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(data_dir(app)?.join("runtime").join(format!("llama-{LLAMA_BUILD}")))
 }
 
+/// The model's file in the models folder: the usual one, or another published precision of it.
 pub fn model_path(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     let m = find(id).ok_or_else(|| format!("Unknown model '{id}'"))?;
-    Ok(models_dir(app)?.join(m.file))
+    Ok(present_file(app, m).unwrap_or(models_dir(app)?.join(m.file)))
+}
+
+fn present_file(app: &AppHandle, m: &ModelDef) -> Option<PathBuf> {
+    present_in(&models_dir(app).ok()?, m)
+}
+
+fn present_in(dir: &Path, m: &ModelDef) -> Option<PathBuf> {
+    std::iter::once((m.file, m.size))
+        .chain(m.alts.iter().map(|a| (a.0, a.2)))
+        .map(|(f, size)| (dir.join(f), size))
+        .find(|(p, size)| std::fs::metadata(p).map(|md| md.len() == *size).unwrap_or(false))
+        .map(|(p, _)| p)
+}
+
+fn sha256_file(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Some(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Files already checked by [adopt_found_models] (path, size), so each is hashed only once.
+static CHECKED: Mutex<Option<HashSet<(PathBuf, u64)>>> = Mutex::new(None);
+
+/// Finds speech models the user already has: in the models folder under another name (a browser
+/// may save "ggml-large-v3-turbo-q5_0 (1).bin"), or in Downloads. A file whose size matches a
+/// known model and whose SHA-256 matches too is copied into the models folder under its proper
+/// name (the original is left alone). Returns how many models were added.
+pub fn adopt_found_models(app: &AppHandle) -> usize {
+    let Ok(models) = models_dir(app) else { return 0 };
+    let mut dirs = vec![models.clone()];
+    if let Ok(d) = app.path().download_dir() {
+        dirs.push(d);
+    }
+    adopt_in(&models, &dirs)
+}
+
+fn adopt_in(models: &Path, dirs: &[PathBuf]) -> usize {
+    let known: Vec<(&ModelDef, &str, &str, u64)> = MODELS
+        .iter()
+        .filter(|m| m.kind == Kind::Asr)
+        .flat_map(|m| std::iter::once((m, m.file, m.sha256, m.size)).chain(m.alts.iter().map(move |a| (m, a.0, a.1, a.2))))
+        .collect();
+    let mut added = 0;
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for e in entries.flatten() {
+            let path = e.path();
+            let Ok(md) = e.metadata() else { continue };
+            if !md.is_file() || path.extension().and_then(|x| x.to_str()).map(|x| !x.eq_ignore_ascii_case("bin")).unwrap_or(true) {
+                continue;
+            }
+            for (m, file, sha, _) in known.iter().filter(|k| k.3 == md.len()) {
+                if present_in(models, m).is_some() {
+                    continue;
+                }
+                let target = models.join(file);
+                if path == target {
+                    continue;
+                }
+                let key = (path.clone(), md.len());
+                {
+                    let mut c = CHECKED.lock().unwrap();
+                    if !c.get_or_insert_with(HashSet::new).insert(key) {
+                        continue;
+                    }
+                }
+                if sha256_file(&path).as_deref() != Some(*sha) {
+                    continue;
+                }
+                let part = target.with_extension("part");
+                let ok = if path.parent() == Some(models) {
+                    std::fs::rename(&path, &target).is_ok()
+                } else {
+                    std::fs::copy(&path, &part).is_ok() && std::fs::rename(&part, &target).is_ok()
+                };
+                if ok {
+                    added += 1;
+                } else {
+                    let _ = std::fs::remove_file(&part);
+                }
+            }
+        }
+    }
+    added
+}
+
+/// What is in the models folder, for an error message when no speech model can be used.
+pub fn describe_models_folder(app: &AppHandle) -> String {
+    let Ok(dir) = models_dir(app) else { return String::new() };
+    let mut found: Vec<String> = std::fs::read_dir(&dir)
+        .map(|it| {
+            it.flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    let len = e.metadata().ok()?.len();
+                    let note = if name.ends_with(".part") { " — unfinished download" } else { "" };
+                    (name.ends_with(".bin") || name.ends_with(".part")).then(|| format!("{name} ({} MB{note})", len / 1_000_000))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    if found.is_empty() {
+        format!(" The models folder is empty: {}", dir.display())
+    } else {
+        format!(" Found in {}: {}. If a download was interrupted, click Download again.", dir.display(), found.join(", "))
+    }
 }
 
 fn server_exe_name() -> &'static str {
@@ -202,9 +343,7 @@ pub fn llama_server_path(app: &AppHandle) -> Option<PathBuf> {
 }
 
 pub fn is_downloaded(app: &AppHandle, m: &ModelDef) -> bool {
-    let Ok(p) = models_dir(app).map(|d| d.join(m.file)) else { return false };
-    let file_ok = std::fs::metadata(&p).map(|md| md.len() == m.size).unwrap_or(false);
-    file_ok && (m.kind == Kind::Asr || llama_server_path(app).is_some())
+    present_file(app, m).is_some() && (m.kind == Kind::Asr || llama_server_path(app).is_some())
 }
 
 #[derive(Serialize, Clone)]
@@ -264,7 +403,10 @@ pub fn hardware_info() -> HardwareInfo {
 }
 
 #[tauri::command]
-pub fn models_list(app: AppHandle) -> Result<Vec<ModelInfo>, String> {
+pub async fn models_list(app: AppHandle) -> Result<Vec<ModelInfo>, String> {
+    // Checking a found file's SHA-256 takes a few seconds; keep it off the UI thread.
+    let a = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || adopt_found_models(&a)).await;
     let hw = hardware();
     let tier = hw.tier;
     let has_gpu = hw.gpu != "CPU only";
@@ -427,4 +569,48 @@ pub fn model_delete(app: AppHandle, id: String) -> Result<(), String> {
         std::fs::remove_file(p).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod adopt_tests {
+    use super::*;
+
+    /// Uses the real Base model from this computer's models folder (skipped if absent):
+    /// cargo test --release --lib adopt_tests -- --ignored
+    #[test]
+    #[ignore]
+    fn adopts_a_browser_renamed_model_from_downloads() {
+        let src = std::path::PathBuf::from(std::env::var("APPDATA").unwrap()).join("app.dictator.desktop/models/ggml-base.en.bin");
+        if !src.exists() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("dictator-adopt-{}", std::process::id()));
+        let (models, downloads) = (root.join("models"), root.join("Downloads"));
+        std::fs::create_dir_all(&models).unwrap();
+        std::fs::create_dir_all(&downloads).unwrap();
+        std::fs::copy(&src, downloads.join("ggml-base.en (1).bin")).unwrap();
+        // A same-size file with the wrong content must be ignored.
+        let base = find("whisper-base.en").unwrap();
+        assert!(present_in(&models, base).is_none());
+        assert_eq!(adopt_in(&models, &[models.clone(), downloads.clone()]), 1);
+        assert_eq!(present_in(&models, base), Some(models.join("ggml-base.en.bin")));
+        assert!(downloads.join("ggml-base.en (1).bin").exists(), "original is left alone");
+        // Nothing more to do the second time.
+        assert_eq!(adopt_in(&models, &[models.clone(), downloads.clone()]), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_a_file_with_the_right_size_but_wrong_content() {
+        let root = std::env::temp_dir().join(format!("dictator-reject-{}", std::process::id()));
+        let (models, downloads) = (root.join("models"), root.join("Downloads"));
+        std::fs::create_dir_all(&models).unwrap();
+        std::fs::create_dir_all(&downloads).unwrap();
+        let base_q5 = find("whisper-base.en").unwrap().alts[1];
+        let f = std::fs::File::create(downloads.join("fake.bin")).unwrap();
+        f.set_len(base_q5.2).unwrap();
+        assert_eq!(adopt_in(&models, &[downloads.clone()]), 0);
+        assert!(present_in(&models, find("whisper-base.en").unwrap()).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
